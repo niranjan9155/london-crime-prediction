@@ -24,6 +24,12 @@ BOUNDARY_URL = (
 )
 BOUNDARY_FILE = DATA_RAW / "lsoa_2021_london.geojson"
 
+# Nearest postcode for sample points inside each LSOA, from postcodes.io (built on the ONS
+# Postcode Directory, Open Government Licence). Used for the dashboard's postcode search.
+POSTCODE_API = "https://api.postcodes.io/postcodes"
+POSTCODE_FILE = DATA_RAW / "lsoa_postcode_points.csv"
+POINTS_PER_LSOA = 3
+
 # British National Grid, so distances and areas are in metres.
 CRS = "EPSG:27700"
 
