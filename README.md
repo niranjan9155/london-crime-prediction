@@ -68,9 +68,10 @@ The first setup takes a few minutes. The dashboard then opens in the browser at
 http://localhost:8501. It has:
 
 - headline scores for the chosen month compared with the previous-month rule
-- postcode search by sector or district: type `SW1P 1JP`, `SW1P 1` or `SW1P` to jump to that
-  part of London (a full postcode is matched through its sector), or pick an LSOA by name, or click
-  an area on the map
+- postcode search: a dropdown lists every London postcode district and sector in the data
+  (`SW1P`, `SW1P 1`, ...), so you can browse them without knowing a postcode. You can also type a
+  full postcode such as `SW1P 1JP`, which is matched through its sector. Or pick an LSOA by name, or
+  click an area on the map
 - an interactive map with four views (predicted risk, risk band, flags vs actual outcome, crimes
   this month), a choice of light, dark or street background, a colour-strength slider, a borough
   filter and a "flagged areas only" switch
