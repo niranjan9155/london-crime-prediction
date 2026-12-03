@@ -70,6 +70,23 @@ def find_place(text, places):
     return None
 
 
+def place_sort_key(place):
+    """Orders postcode places the way people read them: E1, E1 0, E1 1, E2 ... SW1A, SW1P, SW1P 1."""
+    m = re.fullmatch(r"([A-Z]{1,2})([0-9]+)([A-Z]?)(?: ([0-9]))?", str(place))
+    if not m:
+        return (str(place), 0, "", -1)
+    letters, number, suffix, sector = m.groups()
+    return (letters, int(number), suffix, -1 if sector is None else int(sector))
+
+
+def place_options(places):
+    """Sorted list of every district and sector, with a short label for each (for the dropdown)."""
+    rows = places.assign(n=places["lsoas"].str.count(";") + 1)
+    labels = {p: f"{p}  ({lvl}, {n} LSOA{'s' if n > 1 else ''})"
+              for p, lvl, n in zip(rows["place"], rows["level"], rows["n"])}
+    return sorted(labels, key=place_sort_key), labels
+
+
 def borough_summary(month_df):
     """Per-borough counts of flagged, high and correctly flagged LSOAs for one month."""
     df = month_df.assign(

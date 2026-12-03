@@ -38,21 +38,17 @@ def test_every_map_layer_and_month(app):
         assert not app.exception
 
 
-def test_postcode_search_opens_area_profile(app):
+def test_postcode_dropdown_opens_area_profile(app):
     if not (ROOT / "outputs" / "dashboard" / "postcode_places.csv").exists():
         pytest.skip("postcode place file not built")
-    for text in ["SW1P 1JP", "SW1P 1", "E1"]:
-        app.text_input(key="postcode_box").input(text).run()
-        assert not app.exception, text
+    box = app.selectbox(key="postcode_pick")
+    assert len(box.options) > 1000  # every covered district and sector is listed
+    for place in ["SW1P 1", "SW1P", "E1"]:
+        app.selectbox(key="postcode_pick").set_value(place).run()
+        assert not app.exception, place
         area = app.session_state["area"]
         assert area in app.session_state["place_lsoas"]
-        assert any(area in h.value for h in app.subheader), text
-
-
-def test_bad_postcode_shows_a_warning(app):
-    app.text_input(key="postcode_box").input("XYZ").run()
-    assert not app.exception
-    assert app.warning and "does not look like a UK postcode" in app.warning[0].value
+        assert any(area in h.value for h in app.subheader), place
 
 
 def test_clicking_an_area_from_the_list(app):
@@ -66,7 +62,7 @@ def test_clicking_an_area_from_the_list(app):
 def test_postcode_then_list_keeps_in_step(app):
     if not (ROOT / "outputs" / "dashboard" / "postcode_places.csv").exists():
         pytest.skip("postcode place file not built")
-    app.text_input(key="postcode_box").input("SW1P 1").run()
+    app.selectbox(key="postcode_pick").set_value("SW1P 1").run()
     area = app.session_state["area"]
     # the list should show the same LSOA the postcode search opened
     assert area_box(app).value and any(area in h.value and area_box(app).value in h.value

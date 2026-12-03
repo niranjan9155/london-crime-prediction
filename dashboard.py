@@ -123,13 +123,14 @@ state.setdefault("last_click", None)
 state.setdefault("place_lsoas", [])
 # the postcode box can only be emptied before it is drawn, so this is done on the next run
 if state.pop("clear_box", False):
-    state.postcode_box = ""
+    state.postcode_pick = None
 
 
 def on_postcode():
-    text = state.get("postcode_box", "").strip()
+    text = (state.get("postcode_pick") or "").strip()
     state.message, state.place_lsoas = "", []
     if not text:
+        state.pin = None
         return
     if places is None:
         state.message = "The postcode file is missing. Run `python -m crimepred.dashboard_data`."
@@ -149,7 +150,7 @@ def on_postcode():
 
 def clear_area():
     state.area, state.pin, state.message, state.place_lsoas = None, None, "", []
-    state.postcode_box = ""
+    state.postcode_pick = None
 
 
 # ------------------------------------------------------------------ sidebar
@@ -200,10 +201,14 @@ st.caption("Scores are for all of London. 'vs rule' compares with simply repeati
 
 # ------------------------------------------------------------------ find an area
 st.subheader("Find an area")
-f1, f2, f3 = st.columns([2, 3, 1])
-f1.text_input("Postcode, sector or district", key="postcode_box", placeholder="e.g. SW1P 1JP, SW1P 1 or SW1P",
-              on_change=on_postcode,
-              help="Matched to its postcode sector or district on this computer; nothing is sent online.")
+f1, f2, f3 = st.columns([3, 3, 1])
+place_list, place_labels = du.place_options(places) if places is not None else ([], {})
+f1.selectbox("Postcode district or sector", place_list, index=None, key="postcode_pick",
+             format_func=lambda p: place_labels.get(p, p), accept_new_options=True,
+             placeholder="Pick from the list or type a postcode", on_change=on_postcode,
+             help=f"The list has the {len(place_list):,} London postcode districts and sectors covered by "
+                  "the data. You can also type a full postcode such as SW1P 1JP. Everything is matched on "
+                  "this computer; nothing is sent online.")
 area_names = sorted(name_to_code)
 current = names.loc[state.area, "lsoa_name"] if state.area in names.index else None
 picked = f2.selectbox("Or choose an LSOA", area_names,

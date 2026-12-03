@@ -101,3 +101,17 @@ def test_monthly_cutoffs():
     cut = du.monthly_cutoffs(history)
     assert cut["202601"] == pytest.approx(89.1)
     assert cut["202602"] == pytest.approx(178.2)
+
+
+def test_places_are_sorted_like_postcodes():
+    mixed = ["SW1P 1", "E10", "E1 1", "SW1P", "E2", "E1", "SW1A", "E1 0"]
+    assert sorted(mixed, key=du.place_sort_key) == ["E1", "E1 0", "E1 1", "E2", "E10", "SW1A", "SW1P", "SW1P 1"]
+
+
+def test_place_options_labels():
+    places = pd.DataFrame({"place": ["SW1P 1", "SW1P"], "level": ["sector", "district"],
+                           "lsoas": ["A;B", "A"]})
+    order, labels = du.place_options(places)
+    assert order == ["SW1P", "SW1P 1"]
+    assert labels["SW1P 1"] == "SW1P 1  (sector, 2 LSOAs)"
+    assert labels["SW1P"] == "SW1P  (district, 1 LSOA)"
