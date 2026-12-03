@@ -90,7 +90,7 @@ anywhere. It holds postcode sectors and districts only, not individual postcodes
 ```bash
 python -m crimepred.download    # crime file, boundaries and postcode points into data/raw (about 85 MB)
 python -m crimepred.pipeline    # full run, about 6 minutes on a laptop
-pytest                          # 25 unit tests
+pytest                          # 55 tests, about 2 minutes
 ```
 
 (On Windows, put `.venv\Scripts\python` in place of `python`, as above.)
