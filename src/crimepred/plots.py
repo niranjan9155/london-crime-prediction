@@ -58,7 +58,7 @@ def pr_curves(test, score_map, path):
 
 def confusion(metrics_row, path, title):
     """2 x 2 confusion matrix from the flagged decisions."""
-    grid = np.array([[metrics_row["tn"], metrics_row["fp"]], [metrics_row["fn"], metrics_row["tp"]]])
+    grid = np.array([[metrics_row["tn"], metrics_row["fp"]], [metrics_row["fn"], metrics_row["tp"]]]).astype(int)
     fig, ax = plt.subplots(figsize=(4.2, 3.8))
     ax.imshow(grid, cmap="Reds")
     for i in range(2):
