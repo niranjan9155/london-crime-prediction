@@ -9,25 +9,7 @@ import pandas as pd
 import shap
 
 from crimepred import config
-
-FEATURE_LABELS = {
-    "crimes": "Crimes this month",
-    "lag1": "Crimes last month",
-    "lag2": "Crimes two months ago",
-    "mean_3m": "3-month average",
-    "change_1m": "Change since last month",
-    "rank_pct": "London rank this month",
-    "high_now": "High this month",
-    "high_count_3m": "High months (last 3)",
-    "share_theft": "Theft share",
-    "share_violence": "Violence share",
-    "month_sin": "Target month (sin)",
-    "month_cos": "Target month (cos)",
-    "nb_crimes": "Neighbours: crimes",
-    "nb_mean_3m": "Neighbours: 3-month avg",
-    "nb_high_now": "Neighbours: share high",
-    "n_neighbours": "Number of neighbours",
-}
+from crimepred.labels import FEATURE_LABELS
 
 
 def shap_values(model, X, sample_size=4000, seed=config.RANDOM_STATE):
@@ -35,6 +17,15 @@ def shap_values(model, X, sample_size=4000, seed=config.RANDOM_STATE):
     sample = X.sample(min(sample_size, len(X)), random_state=seed)
     explainer = shap.TreeExplainer(model)
     return explainer(sample)
+
+
+def per_row_shap(model, X):
+    """SHAP value of every feature for every row, used to explain single areas in the dashboard."""
+    explainer = shap.TreeExplainer(model)
+    values = explainer.shap_values(X)
+    table = pd.DataFrame(values, columns=X.columns, index=X.index).astype(float)
+    table["base_value"] = float(np.ravel(explainer.expected_value)[0])
+    return table
 
 
 def importance_table(explanation):
