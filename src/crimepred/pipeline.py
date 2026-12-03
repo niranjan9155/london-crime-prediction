@@ -141,8 +141,11 @@ def main(n_configs=30):
     save_table(shap_table, "shap_importance.csv")
     explain.save_plots(expl, config.FIGURES)
 
-    log("Preparing map file for the dashboard")
+    log("Preparing files for the dashboard")
+    row_shap = explain.per_row_shap(xgb_full, test[full])
+    dashboard_data.save_area_files(test, full, row_shap, totals, raw, pairs)
     dashboard_data.build_map_file()
+    dashboard_data.build_place_file(totals["lsoa"].unique())
 
     # 6. Short summary for the report
     summary = {
