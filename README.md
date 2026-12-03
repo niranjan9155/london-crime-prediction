@@ -29,9 +29,11 @@ Supporting questions:
 |---|---|---|
 | MPS LSOA Level Crime (most recent 24 months), Nov 2024 to Oct 2026, published 06/11/2026 | [London Datastore](https://data.london.gov.uk/dataset/mps-recorded-crime-geographic-breakdown-exy3m) | Open Government Licence v2.0 |
 | LSOA (December 2021) boundaries, full resolution | [ONS Open Geography Portal](https://geoportal.statistics.gov.uk/) | Open Government Licence v3.0 |
+| Nearest postcode to 3 points inside each LSOA, summarised to postcode sectors and districts for the search | [postcodes.io](https://postcodes.io/) (ONS Postcode Directory) | Open Government Licence v3.0 |
 
 Contains public sector information licensed under the Open Government Licence. Contains OS data
-© Crown copyright and database right.
+© Crown copyright and database right. Contains Royal Mail data © Royal Mail copyright and database
+right. Map tiles in the dashboard © OpenStreetMap contributors, © CARTO.
 
 Facts about the crime file (from `outputs/tables/data_quality.csv`):
 
@@ -43,7 +45,8 @@ Facts about the crime file (from `outputs/tables/data_quality.csv`):
 Three City of London LSOAs (001A to 001C) are policed by the City of London Police, so they are not
 in the Met Police file. They appear as a blank area on the maps.
 
-The data files are not committed. They are downloaded by the script below.
+The raw data files are not committed. They are downloaded by the script below. The small files
+the dashboard needs are kept in `outputs/dashboard/`.
 
 ## Quick start: open the dashboard
 
@@ -65,14 +68,26 @@ The first setup takes a few minutes. The dashboard then opens in the browser at
 http://localhost:8501. It has:
 
 - headline scores for the chosen month compared with the previous-month rule
-- an interactive map of predicted risk, or of correct flags, false alarms and missed areas
-- a ranked list of the highest-risk LSOAs, with a borough filter
+- postcode search by sector or district: type `SW1P 1JP`, `SW1P 1` or `SW1P` to jump to that
+  part of London (a full postcode is matched through its sector), or pick an LSOA by name, or click
+  an area on the map
+- an interactive map with four views (predicted risk, risk band, flags vs actual outcome, crimes
+  this month), a choice of light, dark or street background, a colour-strength slider, a borough
+  filter and a "flagged areas only" switch
+- an area profile for the chosen LSOA: predicted risk and London rank, the model decision and
+  what actually happened, 24 months of crime against the London top-10% cut-off, the main reasons
+  for the prediction (SHAP), the crime types, and its neighbouring LSOAs outlined on the map
+- a ranked list of the highest-risk LSOAs that can be downloaded as CSV
+- a borough view with flagged areas, correct flags and false alarms per borough
 - tabs with the model comparison, SHAP feature importance, data checks and the method
+
+Postcode search uses a small lookup file stored with the project, so typed postcodes are not sent
+anywhere. It holds postcode sectors and districts only, not individual postcodes.
 
 ## Re-running the full pipeline
 
 ```bash
-python -m crimepred.download    # crime file + boundaries into data/raw (about 85 MB)
+python -m crimepred.download    # crime file, boundaries and postcode points into data/raw (about 85 MB)
 python -m crimepred.pipeline    # full run, about 6 minutes on a laptop
 pytest                          # 25 unit tests
 ```
@@ -174,13 +189,16 @@ What this shows:
 | `outputs/tables/tuning_*.csv` | Every setting tried during tuning |
 | `outputs/summary.json` | Key numbers in one file |
 | `outputs/dashboard/lsoa_map.geojson` | Simplified LSOA shapes used by the dashboard map |
+| `outputs/dashboard/postcode_places.csv` | London postcode sectors and districts with a map point and the LSOAs they cover |
+| `outputs/dashboard/test_shap.csv.gz`, `test_features.csv.gz` | SHAP values and feature values for every LSOA in the test months |
+| `outputs/dashboard/lsoa_monthly.csv.gz`, `crime_mix.csv.gz`, `neighbours.csv.gz` | Monthly history, crime types and neighbour lists for the area profile |
 
 ## Project structure
 
 ```
 src/crimepred/
   config.py      paths, sources, split months, settings
-  download.py    downloads the crime file and boundaries
+  download.py    downloads the crime file, boundaries and postcode points
   data.py        checks the crime file, monthly totals, crime-group shares
   spatial.py     boundaries, neighbour pairs, neighbour averages
   features.py    features, labels and the time split
@@ -188,9 +206,11 @@ src/crimepred/
   evaluate.py    top-10% flags, metrics, bootstrap comparisons
   explain.py     SHAP values and plots
   plots.py       charts and maps
-  dashboard_data.py  small map file for the dashboard
+  labels.py      readable feature names
+  dashboard_data.py   small files for the dashboard (map, postcode areas, area profiles)
+  dashboard_utils.py  postcode search, risk bands, borough summary
   pipeline.py    runs everything in order
-tests/           unit tests for data, features, neighbours, metrics and models
+tests/           unit tests, plus a check that the dashboard runs
 dashboard.py     Streamlit dashboard (reads outputs/ only)
 run_dashboard.bat / run_dashboard.sh   one-step setup and launch
 ```
@@ -206,6 +226,6 @@ run_dashboard.bat / run_dashboard.sh   one-step setup and launch
 
 ## Ethics
 
-The project was reviewed under the Sheffield Hallam University UREC2 low-risk process. The crime and
+The project follows the Sheffield Hallam University UREC2 low-risk ethics process. The crime and
 boundary data are public and area-level, with no personal information. Questionnaire responses
 from participants are kept on university storage only and are never added to this repository.
