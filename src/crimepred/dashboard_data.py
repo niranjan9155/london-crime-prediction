@@ -81,6 +81,35 @@ def build_place_file(lsoas, path=PLACE_FILE):
 
 
 # ------------------------------------------------------------------ area files
+def crime_mix(raw, months):
+    """Crimes per LSOA, crime group and month (long table, zero rows left out)."""
+    mix = raw.groupby(["LSOA Code", "Group"])[months].sum().reset_index()
+    mix = mix.melt(id_vars=["LSOA Code", "Group"], var_name="month", value_name="crimes")
+    mix = mix[mix["crimes"] > 0].rename(columns={"LSOA Code": "lsoa", "Group": "group"})
+    mix["group"] = mix["group"].str.capitalize()
+    return mix
+
+
+def add_new_months(raw, totals):
+    """Adds months from a newer crime file to the area history files, keeping the months already there."""
+    hist_path, mix_path = FOLDER / "lsoa_monthly.csv.gz", FOLDER / "crime_mix.csv.gz"
+    if not (hist_path.exists() and mix_path.exists()):
+        return
+    history = pd.read_csv(hist_path, index_col="lsoa")
+    history.columns = [str(c) for c in history.columns]
+    new = totals.pivot(index="lsoa", columns="month", values="crimes")
+    added = [m for m in new.columns if m not in history.columns]
+    if not added:
+        return
+    history = history.join(new[added], how="outer")
+    history.index.name = "lsoa"
+    history.to_csv(hist_path, compression="gzip")
+    mix = pd.read_csv(mix_path, dtype={"month": str})
+    mix = pd.concat([mix, crime_mix(raw, added)], ignore_index=True)
+    mix.to_csv(mix_path, index=False, compression="gzip")
+    print(f"Added {', '.join(added)} to the area history files")
+
+
 def save_area_files(test, features, row_shap, totals, raw, pairs):
     """Files behind the area profile: history, crime mix, feature values, SHAP, neighbours."""
     FOLDER.mkdir(parents=True, exist_ok=True)
@@ -88,13 +117,8 @@ def save_area_files(test, features, row_shap, totals, raw, pairs):
     history = totals.pivot(index="lsoa", columns="month", values="crimes")
     history.to_csv(FOLDER / "lsoa_monthly.csv.gz", compression="gzip")
 
-    months = data.month_columns(raw)
-    keep = [m for m in months if m >= test["month"].min()]
-    mix = raw.groupby(["LSOA Code", "Group"])[keep].sum().reset_index()
-    mix = mix.melt(id_vars=["LSOA Code", "Group"], var_name="month", value_name="crimes")
-    mix = mix[mix["crimes"] > 0].rename(columns={"LSOA Code": "lsoa", "Group": "group"})
-    mix["group"] = mix["group"].str.capitalize()
-    mix.to_csv(FOLDER / "crime_mix.csv.gz", index=False, compression="gzip")
+    keep = [m for m in data.month_columns(raw) if m >= test["month"].min()]
+    crime_mix(raw, keep).to_csv(FOLDER / "crime_mix.csv.gz", index=False, compression="gzip")
 
     values = test[["lsoa", "month"] + features].copy()
     values.round(4).to_csv(FOLDER / "test_features.csv.gz", index=False, compression="gzip")
