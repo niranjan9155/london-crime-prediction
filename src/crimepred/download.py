@@ -1,9 +1,12 @@
 """Downloads the public datasets used in the project.
 
-Run with:  python -m crimepred.download
+Run with:  python -m crimepred.download            (files used for the tested results)
+           python -m crimepred.download --latest   (newest monthly crime file, for the forecast)
 """
 
+import argparse
 import json
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -30,6 +33,38 @@ def download_crime(force=False):
     resp.raise_for_status()
     path.write_bytes(resp.content)
     print(f"Saved {path.name} ({len(resp.content) / 1e6:.1f} MB)")
+    return path
+
+
+# Each monthly upload gets a new short id in its link, and the page lists the newest upload first.
+LINK_PATTERN = re.compile(
+    r"/download/exy3m/(\w+)/MPS%20LSOA%20Level%20Crime%20\(most%20recent%2024%20months\)\.csv"
+)
+
+
+def latest_crime_url(page_html=None):
+    """Link to the newest LSOA crime file listed on the London Datastore page."""
+    if page_html is None:
+        resp = requests.get(config.DATASET_PAGE, timeout=TIMEOUT)
+        resp.raise_for_status()
+        page_html = resp.text
+    found = LINK_PATTERN.search(page_html)
+    if found is None:
+        raise RuntimeError("Could not find the LSOA crime file on the London Datastore page")
+    return "https://data.london.gov.uk" + found.group(0)
+
+
+def download_latest_crime():
+    """Saves the newest monthly crime file and reports the months it covers."""
+    url = latest_crime_url()
+    print("Downloading the newest MPS LSOA crime file ...")
+    resp = requests.get(url, timeout=TIMEOUT)
+    resp.raise_for_status()
+    path = config.LATEST_CRIME_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(resp.content)
+    months = [c for c in pd.read_csv(path, nrows=0).columns if c.isdigit() and len(c) == 6]
+    print(f"Saved {path.name}: {months[0]} to {months[-1]} ({len(resp.content) / 1e6:.1f} MB)")
     return path
 
 
@@ -135,6 +170,11 @@ def download_postcodes(force=False, batch_size=100, workers=4):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Download the project data")
+    parser.add_argument("--latest", action="store_true", help="also download the newest monthly crime file")
+    args = parser.parse_args()
     download_crime()
     download_boundaries()
     download_postcodes()
+    if args.latest:
+        download_latest_crime()

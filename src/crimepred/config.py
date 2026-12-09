@@ -8,6 +8,7 @@ DATA_PROCESSED = ROOT / "data" / "processed"
 OUTPUTS = ROOT / "outputs"
 FIGURES = OUTPUTS / "figures"
 TABLES = OUTPUTS / "tables"
+FORECASTS = OUTPUTS / "forecast"
 
 # Metropolitan Police Service, recorded crime by LSOA (London Datastore, Open Government Licence).
 # This link points to the version published on 06/11/2026 (Nov 2024 to Oct 2026).
@@ -16,6 +17,11 @@ CRIME_URL = (
     "MPS%20LSOA%20Level%20Crime%20(most%20recent%2024%20months).csv"
 )
 CRIME_FILE = DATA_RAW / "MPS LSOA Level Crime (most recent 24 months).csv"
+
+# The file is replaced every month. The forecast step finds the newest link on the dataset page
+# and saves it separately, so the tested results above always come from the same file.
+DATASET_PAGE = "https://data.london.gov.uk/dataset/mps-recorded-crime-geographic-breakdown-exy3m"
+LATEST_CRIME_FILE = DATA_RAW / "MPS LSOA Level Crime (latest).csv"
 
 # ONS Lower layer Super Output Areas (December 2021), full resolution boundaries (Open Government Licence).
 BOUNDARY_URL = (
