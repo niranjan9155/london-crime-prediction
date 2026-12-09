@@ -1,4 +1,4 @@
-"""Dashboard for viewing the project results.
+"""Dashboard for viewing the forecast and the test results.
 
 It only reads the files in outputs/, so the pipeline does not need to be run first.
 
@@ -19,6 +19,7 @@ from crimepred.labels import FEATURE_LABELS
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "outputs"
 DASH = OUT / "dashboard"
+FORECAST = OUT / "forecast"
 BEST = "XGBoost (with neighbours)"
 RULE = "Previous-month rule"
 MAROON, BLUE, ORANGE, GREY = "#9B003C", "#3B6EA8", "#E39B2D", "#E6E6E6"
@@ -38,10 +39,14 @@ st.set_page_config(page_title="London crime prediction", layout="wide")
 # ------------------------------------------------------------------ loading
 @st.cache_data
 def load_predictions():
-    preds = pd.read_csv(OUT / "tables" / "test_predictions.csv",
-                        dtype={"month": str, "target_month": str, "lsoa": str})
+    dtypes = {"month": str, "target_month": str, "lsoa": str}
+    test = pd.read_csv(OUT / "tables" / "test_predictions.csv", dtype=dtypes).assign(kind="test")
+    forecasts = [pd.read_csv(p, dtype=dtypes).assign(kind="forecast")
+                 for p in sorted(FORECAST.glob("forecast_*.csv")) if p.stem[9:].isdigit()]
+    preds = pd.concat([test, *forecasts], ignore_index=True)
     preds["borough_name"] = preds["lsoa_name"].str.rsplit(" ", n=1).str[0]
     preds["outcome"] = du.outcome_label(preds["target"], preds["flag"])
+    preds.loc[preds["target"].isna(), "outcome"] = "Not known yet"
     parts = []
     for _, part in preds.groupby("target_month"):
         part = part.copy()
@@ -69,10 +74,21 @@ def load_area_files():
     history = pd.read_csv(DASH / "lsoa_monthly.csv.gz", index_col="lsoa")
     history.columns = [str(c) for c in history.columns]
     mix = pd.read_csv(DASH / "crime_mix.csv.gz", dtype={"month": str})
-    feats = pd.read_csv(DASH / "test_features.csv.gz", dtype={"month": str})
-    shap_rows = pd.read_csv(DASH / "test_shap.csv.gz", dtype={"month": str})
+    feats = pd.concat([pd.read_csv(p, dtype={"month": str}) for p in
+                       [DASH / "test_features.csv.gz", *sorted(FORECAST.glob("forecast_*_features.csv.gz"))]])
+    shap_rows = pd.concat([pd.read_csv(p, dtype={"month": str}) for p in
+                           [DASH / "test_shap.csv.gz", *sorted(FORECAST.glob("forecast_*_shap.csv.gz"))]])
     pairs = pd.read_csv(DASH / "neighbours.csv.gz")
     return history, mix, feats, shap_rows, pairs
+
+
+@st.cache_data
+def load_forecast_files():
+    """Log of forecasts made and the checks of forecasts whose month has since been published."""
+    log_path, check_path = FORECAST / "forecast_log.csv", FORECAST / "forecast_checks.csv"
+    log = pd.read_csv(log_path, dtype=str).set_index("target_month") if log_path.exists() else None
+    checks = pd.read_csv(check_path, dtype={"month_t": str, "target_month": str}) if check_path.exists() else None
+    return log, checks
 
 
 @st.cache_data
@@ -89,6 +105,10 @@ def load_map():
 
 def month_label(yyyymm):
     return pd.to_datetime(str(yyyymm), format="%Y%m").strftime("%B %Y")
+
+
+def pct(value):
+    return f"{float(value):.0%}"
 
 
 def nice_number(value):
@@ -109,6 +129,11 @@ if not all(p.exists() for p in needed):
 preds = load_predictions()
 metrics, by_month, boot, shap_table, quality, split = load_results()
 history, mix, feats, shap_rows, pairs = load_area_files()
+forecast_log, forecast_checks = load_forecast_files()
+if forecast_checks is not None:
+    by_month = pd.concat([by_month, forecast_checks.drop(columns="target_month")], ignore_index=True)
+kind_of = preds.drop_duplicates("target_month").set_index("target_month")["kind"]
+known_of = preds.groupby("target_month")["target"].apply(lambda s: s.notna().all())
 places = load_places()
 geo, features_by_lsoa = load_map()
 names = preds.drop_duplicates("lsoa").set_index("lsoa")[["lsoa_name", "borough_name"]]
@@ -154,11 +179,18 @@ def clear_area():
 
 
 # ------------------------------------------------------------------ sidebar
+def month_option(m):
+    if kind_of[m] == "test":
+        return f"{month_label(m)} (test)"
+    return f"{month_label(m)} (forecast{', checked' if known_of[m] else ''})"
+
+
 st.sidebar.header("Options")
-target_months = sorted(preds["target_month"].unique())
+target_months = sorted(preds["target_month"].unique(), reverse=True)  # newest forecast first
 chosen_target = st.sidebar.selectbox(
-    "Month being predicted", target_months, index=len(target_months) - 1, format_func=month_label,
-    key="month"
+    "Month being predicted", target_months, index=0, format_func=month_option, key="month",
+    help="Forecast months look ahead from the newest data. Test months are past months the model "
+         "predicted without seeing the answer, used to check how often it is right."
 )
 layer = st.sidebar.radio(
     "Map shows", ["Predicted risk", "Risk band", "Flags vs actual outcome", "Crimes this month"], key="layer"
@@ -171,10 +203,19 @@ boroughs = sorted(preds["borough_name"].unique())
 chosen_boroughs = st.sidebar.multiselect("Boroughs (empty = all London)", boroughs, key="boroughs")
 only_flagged = st.sidebar.toggle("Show only flagged areas", value=False, key="only_flagged")
 top_n = st.sidebar.slider("Rows in the ranked list", 10, 100, 25, step=5)
-st.sidebar.caption(
-    "Model: XGBoost with neighbour features, trained on Jan 2025 to Jun 2026. "
-    "Each month the top 10% of LSOAs by predicted risk are flagged."
-)
+is_forecast, known = kind_of[chosen_target] == "forecast", bool(known_of[chosen_target])
+if is_forecast and forecast_log is not None and chosen_target in forecast_log.index:
+    trained = forecast_log.loc[chosen_target, "trained_on_months"].split("-")
+    st.sidebar.caption(
+        f"Model: XGBoost with neighbour features, trained on every month with a known next month "
+        f"({short_month(trained[0])} to {short_month(trained[1])} predicting the month after). "
+        "The top 10% of LSOAs by predicted risk are flagged."
+    )
+else:
+    st.sidebar.caption(
+        "Model: XGBoost with neighbour features, trained on Jan 2025 to Jun 2026. "
+        "Each month the top 10% of LSOAs by predicted risk are flagged."
+    )
 
 month_df = preds[preds["target_month"] == chosen_target].copy()
 month_t = month_df["month"].iloc[0]
@@ -187,17 +228,48 @@ st.caption(
     "An LSOA is **high** when its recorded crime is in the top 10% of London LSOAs that month. "
     "Predictions are decision support for analysts, not automatic policing decisions."
 )
+st.info(
+    "**Forecast months** look ahead: the model takes the newest published month of crime data and "
+    "predicts which areas will be high in the following month, before that month's figures exist. "
+    "**Test months** look back: the model predicted them without seeing the answer, so they show how often "
+    "it is right. When a new month of data is published, the last forecast is checked in the same way."
+)
 
-row = by_month[(by_month["model"] == BEST) & (by_month["month_t"] == month_t)].iloc[0]
-rule = by_month[(by_month["model"] == RULE) & (by_month["month_t"] == month_t)].iloc[0]
-st.subheader(f"How well did the model do for {month_label(chosen_target)}?")
-c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric("Precision", f"{row.precision:.3f}", f"{row.precision - rule.precision:+.3f} vs rule")
-c2.metric("Recall", f"{row.recall:.3f}", f"{row.recall - rule.recall:+.3f} vs rule")
-c3.metric("F1", f"{row.f1:.3f}", f"{row.f1 - rule.f1:+.3f} vs rule")
-c4.metric("PR-AUC", f"{row.pr_auc:.3f}", f"{row.pr_auc - rule.pr_auc:+.3f} vs rule")
-c5.metric("High LSOAs found", f"{int(row.tp)} of {int(row.tp + row.fn)}", f"{int(row.tp - rule.tp):+d} vs rule")
-st.caption("Scores are for all of London. 'vs rule' compares with simply repeating this month's ranking.")
+if known:
+    row = by_month[(by_month["model"] == BEST) & (by_month["month_t"] == month_t)].iloc[0]
+    rule = by_month[(by_month["model"] == RULE) & (by_month["month_t"] == month_t)].iloc[0]
+    if is_forecast:
+        st.subheader(f"Forecast for {month_label(chosen_target)}, checked against what happened")
+    else:
+        st.subheader(f"Test: how well did the model do for {month_label(chosen_target)}?")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Precision", f"{row.precision:.3f}", f"{row.precision - rule.precision:+.3f} vs rule")
+    c2.metric("Recall", f"{row.recall:.3f}", f"{row.recall - rule.recall:+.3f} vs rule")
+    c3.metric("F1", f"{row.f1:.3f}", f"{row.f1 - rule.f1:+.3f} vs rule")
+    c4.metric("PR-AUC", f"{row.pr_auc:.3f}", f"{row.pr_auc - rule.pr_auc:+.3f} vs rule")
+    c5.metric("High LSOAs found", f"{int(row.tp)} of {int(row.tp + row.fn)}", f"{int(row.tp - rule.tp):+d} vs rule")
+    note = "Scores are for all of London. 'vs rule' compares with simply repeating this month's ranking."
+    if is_forecast:
+        note = (f"This forecast was made from data up to {month_label(month_t)}, before the "
+                f"{month_label(chosen_target)} figures were published. " + note)
+    st.caption(note)
+else:
+    tested = metrics.set_index("model").loc[BEST]
+    st.subheader(f"Forecast for {month_label(chosen_target)}")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Areas flagged as likely high", f"{int(month_df['flag'].sum()):,} of {len(month_df):,}")
+    c2.metric("Built from data up to", pd.to_datetime(month_t, format="%Y%m").strftime("%b %Y"))
+    c3.metric("Expected precision", pct(tested.precision), help="Share of flagged areas that were really "
+              "high on the test months (July to September 2026).")
+    c4.metric("Expected recall", pct(tested.recall), help="Share of really high areas that the model found "
+              "on the test months.")
+    note = (f"{month_label(chosen_target)} has not been published yet, so these are predictions. The expected "
+            "scores come from the test months. This forecast will be checked when the next monthly file comes out.")
+    if forecast_checks is not None:
+        last = forecast_checks[forecast_checks["model"] == BEST].sort_values("target_month").iloc[-1]
+        note += (f" The last forecast, for {month_label(last.target_month)}, was right for {pct(last.precision)} "
+                 f"of its flags and found {int(last.tp)} of {int(last.tp + last.fn)} high areas.")
+    st.caption(note)
 
 # ------------------------------------------------------------------ find an area
 st.subheader("Find an area")
@@ -250,8 +322,12 @@ elif chosen_boroughs:
 else:
     centre, zoom = LONDON_CENTRE, 9.4
 
+if layer == "Flags vs actual outcome" and not known:
+    st.info(f"The actual outcome for {month_label(chosen_target)} is not known yet, so the map shows the "
+            "predicted risk instead.")
+    layer = "Predicted risk"
 hover = {"lsoa_name": True, "risk_rank": True, "probability": ":.3f", "crimes": True,
-         "crimes_next": True, "outcome": True, "lsoa": False}
+         "crimes_next": known, "outcome": known, "lsoa": False}
 labels = {"crimes": f"Crimes in {month_label(month_t)}", "crimes_next": f"Crimes in {month_label(chosen_target)}",
           "probability": "Predicted risk", "lsoa_name": "LSOA", "outcome": "Outcome",
           "risk_rank": "Rank in London", "risk_band": "Risk band"}
@@ -320,8 +396,10 @@ if clicked and clicked != state.last_click:
         st.rerun()
 
 counts = view["outcome"].value_counts()
+summary_line = (" · ".join(f"{k}: {counts.get(k, 0):,}" for k in list(OUTCOME_COLOURS)[:3]) if known
+                else f"Flagged as likely high: {int(view['flag'].sum()):,}")
 st.caption(
-    " · ".join(f"{k}: {counts.get(k, 0):,}" for k in list(OUTCOME_COLOURS)[:3])
+    summary_line
     + ". Drag to move the map. The blank area in the centre is the City of London (001A to 001C), "
     "which is not in Met Police data."
 )
@@ -338,28 +416,36 @@ if selected:
         m1.metric("Predicted risk", f"{info['probability']:.3f}")
         m2.metric("Rank in London", f"{info['risk_rank']:,} of {len(month_df):,}")
         m3.metric("Model decision", "Flagged" if info["flag"] == 1 else "Not flagged")
-        m4.metric(f"Actual crimes in {short_month(chosen_target)}", f"{int(info['crimes_next'])}")
-        cutoff_next = du.monthly_cutoffs(history)[chosen_target]
-        st.caption(
-            f"Risk band: **{info['risk_band']}** · Outcome: **{info['outcome']}** · "
-            f"Borough: {info['borough_name']} · London top-10% cut-off in {month_label(chosen_target)}: "
-            f"{nice_number(cutoff_next)} crimes"
-        )
+        cut = du.monthly_cutoffs(history)
+        if known:
+            m4.metric(f"Actual crimes in {short_month(chosen_target)}", f"{int(info['crimes_next'])}")
+            st.caption(
+                f"Risk band: **{info['risk_band']}** · Outcome: **{info['outcome']}** · "
+                f"Borough: {info['borough_name']} · London top-10% cut-off in {month_label(chosen_target)}: "
+                f"{nice_number(cut[chosen_target])} crimes"
+            )
+        else:
+            m4.metric(f"Crimes in {short_month(month_t)}", f"{int(info['crimes'])}")
+            st.caption(
+                f"Risk band: **{info['risk_band']}** · Borough: {info['borough_name']} · "
+                f"London top-10% cut-off in {month_label(month_t)} (latest known): {nice_number(cut[month_t])} crimes"
+            )
 
         left, right = st.columns(2)
         with left:
-            series = history.loc[selected]
-            cut = du.monthly_cutoffs(history)
+            series = history.loc[selected].dropna()
             trend = go.Figure()
             trend.add_trace(go.Scatter(x=[short_month(m) for m in series.index], y=series.values,
                                        mode="lines+markers", name="This LSOA", line=dict(color=MAROON, width=2)))
             trend.add_trace(go.Scatter(x=[short_month(m) for m in cut.index], y=cut.values, mode="lines",
                                        name="London top-10% cut-off", line=dict(color="#777777", dash="dash")))
-            trend.add_vline(x=short_month(chosen_target), line_color=BLUE, line_dash="dot")
+            marker = chosen_target if chosen_target in series.index else month_t
+            trend.add_vline(x=short_month(marker), line_color=BLUE, line_dash="dot")
             trend.update_layout(title="Recorded crime per month", height=340, margin=dict(l=0, r=0, t=40, b=0),
                                 legend=dict(orientation="h", y=-0.2), yaxis_title="Crimes")
             st.plotly_chart(trend, width="stretch")
-            st.caption("The dotted line marks the month being predicted.")
+            st.caption("The dotted line marks the month being predicted." if known else
+                       "The dotted line marks the newest month of data; the forecast month comes after it.")
         with right:
             srow = shap_rows[(shap_rows["lsoa"] == selected) & (shap_rows["month"] == month_t)].iloc[0]
             frow = feats[(feats["lsoa"] == selected) & (feats["month"] == month_t)].iloc[0]
@@ -391,7 +477,8 @@ if selected:
         with right:
             st.markdown("**Neighbouring LSOAs**")
             nb = month_df[month_df["lsoa"].isin(nb_codes)].sort_values("probability", ascending=False)
-            nb_table = nb[["lsoa_name", "probability", "crimes", "crimes_next", "outcome"]].rename(columns={
+            nb_cols = ["lsoa_name", "probability", "crimes"] + (["crimes_next", "outcome"] if known else [])
+            nb_table = nb[nb_cols].rename(columns={
                 "lsoa_name": "LSOA", "probability": "Risk", "crimes": f"Crimes {short_month(month_t)}",
                 "crimes_next": f"Crimes {short_month(chosen_target)}", "outcome": "Outcome"})
             st.dataframe(nb_table, hide_index=True, width="stretch",
@@ -400,7 +487,8 @@ if selected:
 # ------------------------------------------------------------------ ranked list
 st.subheader(f"Highest predicted risk for {month_label(chosen_target)}")
 ranked = view.sort_values("probability", ascending=False)
-table = ranked[["risk_rank", "lsoa_name", "borough_name", "probability", "crimes", "crimes_next", "outcome"]]
+list_cols = ["risk_rank", "lsoa_name", "borough_name", "probability", "crimes"]
+table = ranked[list_cols + (["crimes_next", "outcome"] if known else [])]
 table = table.rename(columns={
     "risk_rank": "Rank", "lsoa_name": "LSOA", "borough_name": "Borough", "probability": "Predicted risk",
     "crimes": f"Crimes in {month_label(month_t)}", "crimes_next": f"Actual crimes in {month_label(chosen_target)}",
@@ -411,7 +499,8 @@ st.dataframe(shown, hide_index=True, width="stretch", height=min(38 + 35 * len(s
              column_config={"Predicted risk": st.column_config.NumberColumn(format="%.3f")})
 area_part = "_".join(b.replace(" ", "-") for b in chosen_boroughs) if chosen_boroughs else "london"
 st.download_button("Download this list as CSV", table.to_csv(index=False).encode("utf-8"),
-                   file_name=f"predictions_{chosen_target}_{area_part}.csv", mime="text/csv")
+                   file_name=f"{'forecast' if is_forecast else 'predictions'}_{chosen_target}_{area_part}.csv",
+                   mime="text/csv")
 
 # ------------------------------------------------------------------ detail tabs
 tab0, tab1, tab2, tab3, tab4 = st.tabs(
@@ -421,27 +510,34 @@ tab0, tab1, tab2, tab3, tab4 = st.tabs(
 with tab0:
     summary = du.borough_summary(month_df)
     left, right = st.columns([3, 2])
+    top15 = summary.head(15).iloc[::-1]
     with left:
-        top15 = summary.head(15).iloc[::-1]
         bars = go.Figure()
-        bars.add_trace(go.Bar(y=top15["borough_name"], x=top15["correctly_flagged"], orientation="h",
-                              name="Correctly flagged", marker_color=MAROON))
-        bars.add_trace(go.Bar(y=top15["borough_name"], x=top15["flagged"] - top15["correctly_flagged"],
-                              orientation="h", name="False alarm", marker_color=BLUE))
-        bars.update_layout(barmode="stack", height=520, margin=dict(l=0, r=0, t=40, b=0),
-                           title=f"Flagged LSOAs by borough, {month_label(chosen_target)} (top 15)",
+        if known:
+            bars.add_trace(go.Bar(y=top15["borough_name"], x=top15["correctly_flagged"], orientation="h",
+                                  name="Correctly flagged", marker_color=MAROON))
+            bars.add_trace(go.Bar(y=top15["borough_name"], x=top15["flagged"] - top15["correctly_flagged"],
+                                  orientation="h", name="False alarm", marker_color=BLUE))
+            title = f"Flagged LSOAs by borough, {month_label(chosen_target)} (top 15)"
+        else:
+            bars.add_trace(go.Bar(y=top15["borough_name"], x=top15["flagged"], orientation="h",
+                                  name="Flagged as likely high", marker_color=MAROON))
+            title = f"LSOAs flagged as likely high, {month_label(chosen_target)} (top 15 boroughs)"
+        bars.update_layout(barmode="stack", height=520, margin=dict(l=0, r=0, t=40, b=0), title=title,
                            legend=dict(orientation="h", y=-0.12), xaxis_title="LSOAs")
         st.plotly_chart(bars, width="stretch")
     with right:
         show = summary.rename(columns={
             "borough_name": "Borough", "lsoas": "LSOAs", "flagged": "Flagged",
             "actually_high": "Actually high", "correctly_flagged": "Correct",
-            "precision": "Precision", "recall": "Recall"})
-        st.dataframe(show[["Borough", "LSOAs", "Flagged", "Actually high", "Correct", "Precision", "Recall"]],
-                     hide_index=True, width="stretch", height=520,
+            "precision": "Precision", "recall": "Recall", "mean_risk": "Average risk"})
+        cols = (["Borough", "LSOAs", "Flagged", "Actually high", "Correct", "Precision", "Recall"] if known
+                else ["Borough", "LSOAs", "Flagged", "Average risk"])
+        st.dataframe(show[cols], hide_index=True, width="stretch", height=520,
                      column_config={"Precision": st.column_config.NumberColumn(format="%.2f"),
-                                    "Recall": st.column_config.NumberColumn(format="%.2f")})
-    st.caption("Borough figures are small samples; read precision and recall with care where few LSOAs are flagged.")
+                                    "Recall": st.column_config.NumberColumn(format="%.2f"),
+                                    "Average risk": st.column_config.NumberColumn(format="%.3f")})
+    st.caption("Borough figures are small samples; read them with care where few LSOAs are flagged.")
 
 with tab1:
     st.markdown("**All test months (July to September 2026), every model flags its top 10% each month**")
@@ -464,6 +560,15 @@ with tab1:
         )
     with b:
         st.image(str(OUT / "figures" / "pr_curves_test.png"), width="stretch")
+    if forecast_checks is not None:
+        st.markdown("**Forecasts checked after the month was published** (made before the figures existed)")
+        fc = forecast_checks.copy()
+        fc["target_month"] = fc["target_month"].map(month_label)
+        fc = fc[["target_month", "model", "precision", "recall", "f1", "pr_auc", "tp", "fp", "fn"]]
+        fc.columns = ["Forecast month", "Model", "Precision", "Recall", "F1", "PR-AUC", "Correct flags",
+                      "False alarms", "Missed"]
+        st.dataframe(fc.style.format({c: "{:.3f}" for c in ["Precision", "Recall", "F1", "PR-AUC"]}),
+                     hide_index=True, width="stretch")
 
 with tab2:
     a, b = st.columns(2)
@@ -497,13 +602,17 @@ with tab4:
 - **Features:** recent crime (last three months, change, London rank), crime mix (theft and violence shares),
   calendar (target month), and neighbours (average crime of touching LSOAs, share of neighbours that are high).
 - **Split by time:** train Jan 2025 to Mar 2026, validate Apr to Jun 2026, test Jul to Sep 2026.
+- **Forecast:** `python -m crimepred.forecast --update` downloads the newest monthly file, trains the
+  same model on every month whose next month is known, and predicts the month after the newest one.
+  Each forecast is saved and checked against the real figures when the next file is published.
 - **Models:** previous-month rule, logistic regression, XGBoost with and without neighbour features.
 - **Evaluation:** precision, recall, F1, PR-AUC (main metric), ROC-AUC; bootstrap over LSOAs for differences.
 - **Postcode search:** works at postcode sector (SW1P 1) and district (SW1P) level. Each LSOA was
   matched to the nearest postcodes of three points inside it (postcodes.io, built on the ONS
   Postcode Directory). A full postcode is matched through its sector. The area shown first is the
   LSOA with the most matches in that sector or district.
-- **Limitations:** recorded crime is not all crime; only 24 months of data; one test period.
+- **Limitations:** recorded crime is not all crime; only 24 months of data; one test period and one
+  checked forecast so far.
 """
     )
 

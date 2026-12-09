@@ -20,9 +20,31 @@ def app():
     return AppTest.from_file(str(APP), default_timeout=180).run()
 
 
-def test_dashboard_starts_without_errors(app):
+def has_forecast():
+    return any(p.stem[9:].isdigit() for p in (ROOT / "outputs" / "forecast").glob("forecast_*.csv"))
+
+
+def test_dashboard_opens_on_the_newest_month(app):
+    assert not app.exception
+    labels = [m.label for m in app.metric]
+    if has_forecast():
+        assert labels[0] == "Areas flagged as likely high"
+    else:
+        assert labels[:4] == ["Precision", "Recall", "F1", "PR-AUC"]
+
+
+def test_test_month_shows_scores(app):
+    app.selectbox(key="month").set_value("202610").run()
     assert not app.exception
     assert [m.label for m in app.metric][:4] == ["Precision", "Recall", "F1", "PR-AUC"]
+
+
+def test_forecast_month_hides_the_actual_outcome(app):
+    if not has_forecast():
+        pytest.skip("no forecast saved")
+    app.radio(key="layer").set_value("Flags vs actual outcome").run()
+    assert not app.exception
+    assert any("not known yet" in i.value for i in app.info)
 
 
 def area_box(app):
