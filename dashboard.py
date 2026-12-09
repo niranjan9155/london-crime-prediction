@@ -250,8 +250,8 @@ if known:
     c5.metric("High LSOAs found", f"{int(row.tp)} of {int(row.tp + row.fn)}", f"{int(row.tp - rule.tp):+d} vs rule")
     note = "Scores are for all of London. 'vs rule' compares with simply repeating this month's ranking."
     if is_forecast:
-        note = (f"This forecast was made from data up to {month_label(month_t)}, before the "
-                f"{month_label(chosen_target)} figures were published. " + note)
+        note = (f"This forecast was made only from data up to {month_label(month_t)}, without the "
+                f"{month_label(chosen_target)} figures. " + note)
     st.caption(note)
 else:
     tested = metrics.set_index("model").loc[BEST]
@@ -441,8 +441,10 @@ if selected:
                                        name="London top-10% cut-off", line=dict(color="#777777", dash="dash")))
             marker = chosen_target if chosen_target in series.index else month_t
             trend.add_vline(x=short_month(marker), line_color=BLUE, line_dash="dot")
+            ticks = [short_month(m) for m in series.index[::3]]
             trend.update_layout(title="Recorded crime per month", height=340, margin=dict(l=0, r=0, t=40, b=0),
-                                legend=dict(orientation="h", y=-0.2), yaxis_title="Crimes")
+                                legend=dict(orientation="h", y=-0.15), yaxis_title="Crimes")
+            trend.update_xaxes(tickmode="array", tickvals=ticks, tickangle=0)
             st.plotly_chart(trend, width="stretch")
             st.caption("The dotted line marks the month being predicted." if known else
                        "The dotted line marks the newest month of data; the forecast month comes after it.")
@@ -561,7 +563,7 @@ with tab1:
     with b:
         st.image(str(OUT / "figures" / "pr_curves_test.png"), width="stretch")
     if forecast_checks is not None:
-        st.markdown("**Forecasts checked after the month was published** (made before the figures existed)")
+        st.markdown("**Forecasts checked after the month was published** (each made without that month's figures)")
         fc = forecast_checks.copy()
         fc["target_month"] = fc["target_month"].map(month_label)
         fc = fc[["target_month", "model", "precision", "recall", "f1", "pr_auc", "tp", "fp", "fn"]]
