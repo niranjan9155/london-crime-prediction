@@ -10,6 +10,20 @@ recent crime, the calendar and crime in neighbouring areas.
 The outputs are meant as **decision support** for analysts reviewing areas. They are not a tool
 for automatic policing decisions.
 
+The project has two parts:
+
+- **Testing (looking back).** The model is trained on earlier months and then predicts months it has
+  not seen (July to September 2026). Because those months have already happened, its predictions can
+  be compared with what really happened. This is how we know how often it is right.
+- **Forecasting (looking forward).** The same model takes the newest published month of crime data and
+  predicts which LSOAs will be high in the following month, before that month's figures exist. When the
+  next monthly file is published, the forecast is checked against it.
+
+The latest forecast is for **December 2026**, made from data up to November 2026. The forecast before
+it, for November 2026, was made from data up to October 2026 and has since been checked: 412 of its 500
+flagged LSOAs really were high (precision 0.824), and it found 412 of the 526 high LSOAs (recall 0.783).
+The previous-month rule found 393.
+
 ## Research question
 
 > How effectively can XGBoost predict which London LSOAs will have high recorded-crime levels
@@ -27,7 +41,8 @@ Supporting questions:
 
 | Dataset | Source | Licence |
 |---|---|---|
-| MPS LSOA Level Crime (most recent 24 months), Nov 2024 to Oct 2026, published 06/11/2026 | [London Datastore](https://data.london.gov.uk/dataset/mps-recorded-crime-geographic-breakdown-exy3m) | Open Government Licence v2.0 |
+| MPS LSOA Level Crime (most recent 24 months), Nov 2024 to Oct 2026, published 06/11/2026 (testing) | [London Datastore](https://data.london.gov.uk/dataset/mps-recorded-crime-geographic-breakdown-exy3m) | Open Government Licence v2.0 |
+| The same file, newest monthly version (Dec 2024 to Nov 2026, published 07/12/2026), for the forecast | as above | Open Government Licence v2.0 |
 | LSOA (December 2021) boundaries, full resolution | [ONS Open Geography Portal](https://geoportal.statistics.gov.uk/) | Open Government Licence v3.0 |
 | Nearest postcode to 3 points inside each LSOA, summarised to postcode sectors and districts for the search | [postcodes.io](https://postcodes.io/) (ONS Postcode Directory) | Open Government Licence v3.0 |
 
@@ -67,7 +82,9 @@ python -m venv .venv
 The first setup takes a few minutes. The dashboard then opens in the browser at
 http://localhost:8501. It has:
 
-- headline scores for the chosen month compared with the previous-month rule
+- the forecast for next month (opened first): how many LSOAs are flagged as likely high, the
+  data it was built from, and the scores to expect based on the test months
+- the test months and checked forecasts, with scores compared with the previous-month rule
 - postcode search: a dropdown lists every London postcode district and sector in the data
   (`SW1P`, `SW1P 1`, ...), so you can browse them without knowing a postcode. You can also type a
   full postcode such as `SW1P 1JP`, which is matched through its sector. Or pick an LSOA by name, or
@@ -89,9 +106,31 @@ anywhere. It holds postcode sectors and districts only, not individual postcodes
 
 ```bash
 python -m crimepred.download    # crime file, boundaries and postcode points into data/raw (about 85 MB)
-python -m crimepred.pipeline    # full run, about 6 minutes on a laptop
-pytest                          # 55 tests, about 2 minutes
+python -m crimepred.pipeline    # testing: tuning, models and results, about 6 minutes on a laptop
+python -m crimepred.forecast --update   # forecast next month from the newest file, about 1 minute
+pytest                          # 62 tests, about 2 minutes
 ```
+
+## Forecasting a new month
+
+The Met Police publishes a new LSOA file on the London Datastore early each month. To forecast with it:
+
+```bash
+python -m crimepred.forecast --update
+```
+
+This:
+
+1. finds the newest LSOA file on the dataset page and saves it as `data/raw/MPS LSOA Level Crime (latest).csv`
+   (the file used for testing is left as it is, so the tested results do not change)
+2. checks every earlier forecast whose month is now in the data and saves the scores in
+   `outputs/forecast/forecast_checks.csv`
+3. trains XGBoost with the settings chosen in the pipeline on every month whose next month is known
+4. forecasts the month after the newest one and flags the top 10% of LSOAs, saving the forecast,
+   the reasons for each prediction (SHAP) and a map
+
+Run the pipeline once before the first forecast, because the forecast uses the model settings it
+chose. After that only the forecast step is needed each month. Restart the dashboard to see the new month.
 
 (On Windows, put `.venv\Scripts\python` in place of `python`, as above.)
 
@@ -189,6 +228,9 @@ What this shows:
 | `outputs/tables/test_predictions.csv` | Score, flag and actual outcome for every LSOA in the test months |
 | `outputs/tables/tuning_*.csv` | Every setting tried during tuning |
 | `outputs/summary.json` | Key numbers in one file |
+| `outputs/forecast/forecast_YYYYMM.csv` | Forecast for month YYYYMM: risk and flag for every LSOA (actual result added once known) |
+| `outputs/forecast/forecast_log.csv`, `forecast_checks.csv` | Forecasts made so far, and the scores of those already checked |
+| `outputs/figures/forecast_map_YYYYMM.png` | Map of a forecast |
 | `outputs/dashboard/lsoa_map.geojson` | Simplified LSOA shapes used by the dashboard map |
 | `outputs/dashboard/postcode_places.csv` | London postcode sectors and districts with a map point and the LSOAs they cover |
 | `outputs/dashboard/test_shap.csv.gz`, `test_features.csv.gz` | SHAP values and feature values for every LSOA in the test months |
@@ -210,7 +252,8 @@ src/crimepred/
   labels.py      readable feature names
   dashboard_data.py   small files for the dashboard (map, postcode areas, area profiles)
   dashboard_utils.py  postcode search, risk bands, borough summary
-  pipeline.py    runs everything in order
+  pipeline.py    runs the testing steps in order
+  forecast.py    forecasts next month from the newest file and checks earlier forecasts
 tests/           unit tests, plus a check that the dashboard runs
 dashboard.py     Streamlit dashboard (reads outputs/ only)
 run_dashboard.bat / run_dashboard.sh   one-step setup and launch
@@ -223,7 +266,9 @@ run_dashboard.bat / run_dashboard.sh   one-step setup and launch
 - Only 24 months are used, so seasonal effects are learned from roughly two cycles.
 - The label is relative (top 10% each month), so it says where crime is concentrated, not whether
   it is rising overall.
-- Results are for one test period (July to September 2026).
+- Results are for one test period (July to September 2026) and one checked forecast (November 2026).
+- The forecast only covers one month ahead. Longer horizons would leave too few months for training
+  and testing with 24 months of data.
 
 ## Ethics
 
