@@ -78,21 +78,27 @@ def add_neighbours(panel, pairs):
     return out.merge(counts, on="lsoa", how="left")
 
 
-def build_model_table(totals, shares, pairs):
-    """Joins everything and keeps only rows that have full history and a known label."""
+def build_panel(totals, shares, pairs):
+    """Every LSOA-month with full history, including the newest month, whose label is not known yet."""
     panel = totals.merge(shares, on=["lsoa", "month"], how="left")
     panel = add_high_flag(panel)
     panel = add_own_history(panel)
     panel = add_target(panel)
     panel = add_calendar(panel)
     panel = add_neighbours(panel, pairs)
-    table = panel.dropna(subset=["lag2", "target"]).copy()
+    panel = panel.dropna(subset=["lag2"]).copy()
+    if panel[ALL_FEATURES].isna().any().any():
+        bad = panel[ALL_FEATURES].columns[panel[ALL_FEATURES].isna().any()].tolist()
+        raise ValueError(f"Missing values left in features: {bad}")
+    return panel.sort_values(["month", "lsoa"]).reset_index(drop=True)
+
+
+def build_model_table(totals, shares, pairs):
+    """Rows with full history and a known label (month t+1 is in the data)."""
+    table = build_panel(totals, shares, pairs).dropna(subset=["target"]).copy()
     table["target"] = table["target"].astype(int)
     table["crimes_next"] = table["crimes_next"].astype(int)
-    if table[ALL_FEATURES].isna().any().any():
-        bad = table[ALL_FEATURES].columns[table[ALL_FEATURES].isna().any()].tolist()
-        raise ValueError(f"Missing values left in features: {bad}")
-    return table.sort_values(["month", "lsoa"]).reset_index(drop=True)
+    return table.reset_index(drop=True)
 
 
 def split_by_time(table):

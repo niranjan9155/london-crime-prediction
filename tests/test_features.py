@@ -85,3 +85,16 @@ def test_time_split_has_no_overlap(monkeypatch):
 def test_real_split_months_are_in_order():
     assert config.TRAIN_MONTHS[1] < config.VALID_MONTHS[0]
     assert config.VALID_MONTHS[1] < config.TEST_MONTHS[0]
+
+
+def test_panel_keeps_the_newest_month_for_forecasting():
+    panel = make_panel()
+    shares = panel[["lsoa", "month"]].assign(share_theft=0.5, share_violence=0.2)
+    ids = sorted(panel["lsoa"].unique())
+    pairs = pd.DataFrame([(a, ids[i - 1]) for i, a in enumerate(ids)], columns=["lsoa", "neighbour"])
+    full = features.build_panel(panel, shares, pairs)
+    # Month 5 has features but no label yet; that is the row a forecast is made from.
+    newest = full[full["month"] == "202605"]
+    assert len(newest) == 20 and newest["target"].isna().all()
+    assert newest["target_month"].eq("202606").all()
+    assert not newest[features.ALL_FEATURES].isna().any().any()
